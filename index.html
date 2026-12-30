@@ -800,7 +800,32 @@ function vaultToDb(v){return {id:v.id,name:v.name,platforms:v.platforms||[],stag
 function vaultFromDb(x){return {id:x.id,name:x.name,platforms:x.platforms||[],stageIds:x.stage_ids||[],notes:x.notes||"",exclusive:x.exclusive||null,createdAt:x.created_at,stage:x.stage||"idea",sourceCollabId:x.source_collab_id||null,sortOrder:(x.sort_order==null?null:x.sort_order)};}
 function postToDb(p){return {id:p.id,release_id:p.releaseId||null,title:p.title,stage:p.stage,platform:p.platform,post_date:p.date,post_time:p.time||null,status:p.status,cta:p.cta,caption:p.caption,asset_link:p.assetLink,results:p.results,asset_ready:!!p.assetReady,caption_ready:!!p.captionReady,winner:!!p.winner};}
 function postFromDb(x){return {id:x.id,releaseId:x.release_id,title:x.title,stage:x.stage,platform:x.platform,date:x.post_date,time:x.post_time||"",status:x.status,cta:x.cta,caption:x.caption,assetLink:x.asset_link||"",results:x.results||"",assetReady:!!x.asset_ready,captionReady:!!x.caption_ready,winner:!!x.winner};}
-function tripFromDb(x){return {id:x.id,name:x.name,start:x.start_date||"",end:x.end_date||"",purpose:x.purpose||""};}
+function tripFromDb(x){return {id:x.id,name:x.name,start:x.start_date||"",end:x.end_date||"",purpose:x.purpose||"",closedAt:x.closed_at||""};}
+/* A trip counts as past when it was closed out, its end date has passed,
+   or (no dates set) it has collabs and every one of them is before today. */
+function isTripPast(t){
+  if(!t) return false;
+  if(t.closedAt) return true;
+  var t0=todayStr();
+  if(t.end) return t.end<t0;
+  if(t.start) return false;
+  var cs=S.collabs.filter(function(c){return c.tripId===t.id;});
+  return cs.length>0 && cs.every(function(c){return c.date && c.date<t0;});
+}
+function tripSortKey(t){ return t.start||"9999"; }
+/* Options for the collab trip picker: open trips only, plus the trip already picked. */
+function tripOptionsHTML(selId, showPast){
+  selId=selId||"";
+  var open=S.trips.filter(function(t){return !isTripPast(t) || t.id===selId;}).sort(function(a,b){return tripSortKey(a).localeCompare(tripSortKey(b));});
+  var past=S.trips.filter(function(t){return isTripPast(t) && t.id!==selId;}).sort(function(a,b){return (b.end||b.start||"").localeCompare(a.end||a.start||"");});
+  function opt(t){ return '<option value="'+t.id+'"'+(selId===t.id?" selected":"")+'>'+esc(t.name)+(t.start?' ('+esc(fmtDate(t.start))+')':"")+'</option>'; }
+  var h='<option value="">No trip</option>'+open.map(opt).join("");
+  if(past.length){
+    if(showPast) h+='<optgroup label="Past trips">'+past.map(opt).join("")+'</optgroup>';
+    else h+='<option value="__past__">Show '+past.length+' past trip'+(past.length===1?"":"s")+'…</option>';
+  }
+  return h+'<option value="__new__">＋ New trip…</option>';
+}
 function tripName(id){ var t=S.trips.filter(function(x){return x.id===id;})[0]; return t?t.name:""; }
 
 /* ====================== STATE ====================== */
@@ -821,10 +846,10 @@ var S = {
   collabs:[], collabEdit:null, planName:"", statusMenu:null, showPast:false, vaultNew:false,
   collabView:"list", collabStatusMenu:null,
   templates:[], activeTpl:null, dupRelease:null, rescheduleRel:null, tplJustAdded:false,
-  trips:[], tripView:null, tripForm:null, ledgerExpenses:[]
+  trips:[], tripView:null, tripForm:null, ledgerExpenses:[], showPastTrips:false
 };
 var TRIAL_DAYS = 7;
-var APP_VERSION = "v70";
+var APP_VERSION = "v71";
 var planSel = {platforms:["OnlyFans","JustForFans","X","Bluesky","Instagram","TikTok","Reddit"], stages:DEFAULT_STAGES.map(function(s){return s.id;})};
 function templatePlatformUnion(){
   var set={}; S.stages.forEach(function(s){ (s.platforms||[]).forEach(function(p){ set[p]=true; }); });
@@ -1452,25 +1477,28 @@ function tripsView(){
     inner+=empty("layers","No trips yet. Add one here, or from inside a collab when you're scheduling a shoot.");
     return section("Trips","Trips live in both apps — attach expenses to them in Ledger, and tag collabs to them here.",inner);
   }
-  var t0=todayStr();
-  var withDates=S.trips.filter(function(t){return t.start&&t.end;});
-  var noDates=S.trips.filter(function(t){return !t.start||!t.end;});
-  var upcoming=withDates.filter(function(t){return t.end>=t0;}).sort(function(a,b){return a.start.localeCompare(b.start);});
-  var past=withDates.filter(function(t){return t.end<t0;}).sort(function(a,b){return b.start.localeCompare(a.start);});
+  var openTrips=S.trips.filter(function(t){return !isTripPast(t);});
+  var withDates=openTrips.filter(function(t){return t.start;});
+  var noDates=openTrips.filter(function(t){return !t.start;});
+  var upcoming=withDates.sort(function(a,b){return a.start.localeCompare(b.start);});
+  var past=S.trips.filter(isTripPast).sort(function(a,b){return (b.end||b.start||"").localeCompare(a.end||a.start||"");});
   function row(t){
     var n=S.collabs.filter(function(c){return c.tripId===t.id;}).length;
     var sp=tripSpend(t.id);
     return '<div class="cc-trip-item" data-action="view-trip" data-id="'+t.id+'">'
-      +'<div class="cc-trip-main"><div class="cc-trip-name">'+esc(t.name)+'</div>'
-      +'<div class="cc-trip-meta">'+(t.start&&t.end?esc(fmtDate(t.start))+' → '+esc(fmtDate(t.end)):"No dates set")+' · '+n+' collab'+(n===1?"":"s")+(sp.n?' · '+money(sp.total)+' spent':"")+'</div></div>'
+      +'<div class="cc-trip-main"><div class="cc-trip-name">'+esc(t.name)+(t.closedAt?'<span class="cc-trip-badge" style="background:var(--line);color:var(--mut)">Closed</span>':"")+'</div>'
+      +'<div class="cc-trip-meta">'+tripDatesText(t)+' · '+n+' collab'+(n===1?"":"s")+(sp.n?' · '+money(sp.total)+' spent':"")+'</div></div>'
       +ic("chevR")+'</div>';
   }
   if(upcoming.length){ inner+='<h3 class="cc-sub-h">Upcoming</h3>'; upcoming.forEach(function(t){ inner+=row(t); }); }
   if(noDates.length){ inner+='<h3 class="cc-sub-h">No dates yet</h3>'; noDates.forEach(function(t){ inner+=row(t); }); }
   if(!upcoming.length && !noDates.length){ inner+=empty("layers","No upcoming trips. Tap above to plan your next one."); }
   if(past.length){
-    inner+='<h3 class="cc-sub-h">Past</h3>';
-    past.forEach(function(t){ inner+=row(t); });
+    inner+='<button class="cc-ghost full" data-action="toggle-past-trips" style="margin-top:14px">'+(S.showPastTrips?'Hide past trips':'Show '+past.length+' past trip'+(past.length===1?"":"s"))+'</button>';
+    if(S.showPastTrips){
+      inner+='<h3 class="cc-sub-h">Past</h3>';
+      past.forEach(function(t){ inner+=row(t); });
+    }
   }
   return section("Trips","Trips live in both apps — attach expenses to them in Ledger, and tag collabs to them here.",inner);
 }
@@ -1478,9 +1506,7 @@ function collabEditorModal(){
   var c=S.collabEdit; if(!c)return"";
   var isNew=!c.partner && !S.collabs.some(function(x){return x.id===c.id;});
   var opts=COLLAB_STATUS.map(function(s){return '<option value="'+s+'"'+(c.status===s?" selected":"")+'>'+s+'</option>';}).join("");
-  var tripOpts='<option value="">No trip</option>'
-    +S.trips.map(function(t){return '<option value="'+t.id+'"'+((c.tripId||"")===t.id?" selected":"")+'>'+esc(t.name)+'</option>';}).join("")
-    +'<option value="__new__">＋ New trip…</option>';
+  var tripOpts=tripOptionsHTML(c.tripId,false);
   return '<div class="cc-modal-bg" data-action="close-collab"><div class="cc-modal" data-stop="1">'
     +'<div class="cc-modal-head"><h2 class="cc-h2" style="margin:0">'+(isNew?"Schedule a collab":"Edit collab")+'</h2><button class="cc-icon-btn" data-action="close-collab">'+ic("x")+'</button></div>'
     +'<input type="hidden" id="c_id" value="'+esc(c.id)+'">'
@@ -1499,6 +1525,7 @@ function collabEditorModal(){
     +'</div></div>';
 }
 function handleCollabTripChange(selectEl){
+  if(selectEl.value === "__past__"){ selectEl.innerHTML=tripOptionsHTML("",true); selectEl.value=""; return; }
   if(selectEl.value !== "__new__") return;
   var name = prompt("New trip name:");
   if(!name || !name.trim()){ selectEl.value = ""; return; }
@@ -1637,12 +1664,31 @@ function tripViewModal(){
     : '<p class="cc-note" style="margin:0 0 14px">No expenses logged against this trip in Ledger yet.</p>';
   return '<div class="cc-modal-bg" data-action="close-trip-view"><div class="cc-modal" data-stop="1">'
     +'<div class="cc-modal-head"><h2 class="cc-h2" style="margin:0">'+esc(t.name)+'</h2><button class="cc-icon-btn" data-action="close-trip-view">'+ic("x")+'</button></div>'
-    +'<p class="cc-note" style="margin:0 0 14px">'+esc(fmtDate(t.start))+' → '+esc(fmtDate(t.end))+(t.purpose?' · '+esc(t.purpose):"")+'</p>'
+    +'<p class="cc-note" style="margin:0 0 14px">'+tripDatesText(t)+(t.purpose?' · '+esc(t.purpose):"")+(t.closedAt?' · Closed out':"")+'</p>'
     +spendHTML
     +rows
     +'<button class="cc-primary" style="margin-top:14px" data-action="add-collab-for-trip" data-id="'+t.id+'">'+ic("plus",16)+' Schedule a collab for this trip</button>'
     +'<button class="cc-ghost full" style="margin-top:10px" data-action="edit-trip" data-id="'+t.id+'">'+ic("sparkles",15)+' Edit trip</button>'
+    +(t.closedAt
+      ? '<button class="cc-ghost full" style="margin-top:10px" data-action="reopen-trip" data-id="'+t.id+'">'+ic("layers",15)+' Reopen trip</button>'
+      : '<button class="cc-ghost full" style="margin-top:10px" data-action="close-out-trip" data-id="'+t.id+'">'+ic("check",15)+' Close out trip</button>')
     +'</div></div>';
+}
+function tripDatesText(t){
+  if(t.start&&t.end) return esc(fmtDate(t.start))+' → '+esc(fmtDate(t.end));
+  if(t.start) return 'From '+esc(fmtDate(t.start));
+  return "No dates set";
+}
+function setTripClosed(id, closed){
+  var t=S.trips.filter(function(x){return x.id===id;})[0]; if(!t) return;
+  var prev=t.closedAt;
+  t.closedAt = closed ? new Date().toISOString() : "";
+  S.tripView=null;
+  flash(closed?"Trip closed out. Find it under Past trips.":"Trip reopened.");
+  render();
+  if(sb) sb.from("ledger_trips").update({closed_at:t.closedAt||null}).eq("id",id).then(function(r){
+    if(r.error){ t.closedAt=prev; render(); sbErr(r.error); }
+  });
 }
 function tripFormModal(){
   var t=S.tripForm; if(!t)return"";
@@ -1667,8 +1713,8 @@ function saveTripForm(){
   var end=$("t_end").value||"";
   var purpose=($("t_purpose").value||"").trim();
   var id=$("t_id").value||uid();
-  var trip={id:id, name:name, start:start, end:end, purpose:purpose};
   var idx=S.trips.map(function(x){return x.id;}).indexOf(id);
+  var trip={id:id, name:name, start:start, end:end, purpose:purpose, closedAt:(idx>=0?S.trips[idx].closedAt:"")||""};
   var isNew = idx<0;
   if(isNew){ S.trips.push(trip); } else { S.trips[idx]=trip; }
   S.tripForm=null;
@@ -2842,6 +2888,9 @@ document.addEventListener("click",function(e){
   if(a==="edit-trip"){ var et2=S.trips.filter(function(x){return x.id===id;})[0]; if(et2){ S.tripView=null; S.tripForm=Object.assign({},et2); render(); } return; }
   if(a==="close-trip-form"){ if(el.classList.contains("cc-modal-bg") && e.target!==el) return; S.tripForm=null; render(); return; }
   if(a==="save-trip-form"){ saveTripForm(); return; }
+  if(a==="close-out-trip"){ setTripClosed(id,true); return; }
+  if(a==="reopen-trip"){ setTripClosed(id,false); return; }
+  if(a==="toggle-past-trips"){ S.showPastTrips=!S.showPastTrips; render(); return; }
   if(a==="delete-trip-form"){ var delTid=id; ask("Delete this trip? Any collabs tagged to it just lose the tag — nothing else is affected.",function(){deleteTripLocal(delTid);},"Delete trip"); return; }
   if(a==="close-handoff"){ if(el.classList.contains("cc-modal-bg") && e.target!==el) return; S.handoff=null; render(); return; }
   if(a==="ho-copy"){ if(S.handoff && copyText(S.handoff.caption||"")){ flash("Caption copied — now open the app and paste."); } else { flash("Couldn't copy automatically — select the caption text to copy it."); } return; }
