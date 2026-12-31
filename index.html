@@ -849,7 +849,7 @@ var S = {
   trips:[], tripView:null, tripForm:null, ledgerExpenses:[], showPastTrips:false
 };
 var TRIAL_DAYS = 7;
-var APP_VERSION = "v72";
+var APP_VERSION = "v73";
 var planSel = {platforms:["OnlyFans","JustForFans","X","Bluesky","Instagram","TikTok","Reddit"], stages:DEFAULT_STAGES.map(function(s){return s.id;})};
 function templatePlatformUnion(){
   var set={}; S.stages.forEach(function(s){ (s.platforms||[]).forEach(function(p){ set[p]=true; }); });
@@ -1496,7 +1496,7 @@ function tripsView(){
   if(noDates.length){ inner+='<h3 class="cc-sub-h">No dates yet</h3>'; noDates.forEach(function(t){ inner+=row(t); }); }
   if(!upcoming.length && !noDates.length){ inner+=empty("layers","No upcoming trips. Tap above to plan your next one."); }
   if(past.length){
-    inner+='<h3 class="cc-sub-h">Past — not closed out</h3>';
+    inner+='<h3 class="cc-sub-h">Previous</h3>';
     past.forEach(function(t){ inner+=row(t); });
   }
   if(closed.length){
