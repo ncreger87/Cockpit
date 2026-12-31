@@ -849,7 +849,7 @@ var S = {
   trips:[], tripView:null, tripForm:null, ledgerExpenses:[], showPastTrips:false
 };
 var TRIAL_DAYS = 7;
-var APP_VERSION = "v71";
+var APP_VERSION = "v72";
 var planSel = {platforms:["OnlyFans","JustForFans","X","Bluesky","Instagram","TikTok","Reddit"], stages:DEFAULT_STAGES.map(function(s){return s.id;})};
 function templatePlatformUnion(){
   var set={}; S.stages.forEach(function(s){ (s.platforms||[]).forEach(function(p){ set[p]=true; }); });
@@ -1481,12 +1481,14 @@ function tripsView(){
   var withDates=openTrips.filter(function(t){return t.start;});
   var noDates=openTrips.filter(function(t){return !t.start;});
   var upcoming=withDates.sort(function(a,b){return a.start.localeCompare(b.start);});
-  var past=S.trips.filter(isTripPast).sort(function(a,b){return (b.end||b.start||"").localeCompare(a.end||a.start||"");});
+  function byRecent(a,b){return (b.end||b.start||"").localeCompare(a.end||a.start||"");}
+  var past=S.trips.filter(function(t){return isTripPast(t) && !t.closedAt;}).sort(byRecent);
+  var closed=S.trips.filter(function(t){return !!t.closedAt;}).sort(byRecent);
   function row(t){
     var n=S.collabs.filter(function(c){return c.tripId===t.id;}).length;
     var sp=tripSpend(t.id);
     return '<div class="cc-trip-item" data-action="view-trip" data-id="'+t.id+'">'
-      +'<div class="cc-trip-main"><div class="cc-trip-name">'+esc(t.name)+(t.closedAt?'<span class="cc-trip-badge" style="background:var(--line);color:var(--mut)">Closed</span>':"")+'</div>'
+      +'<div class="cc-trip-main"><div class="cc-trip-name">'+esc(t.name)+'</div>'
       +'<div class="cc-trip-meta">'+tripDatesText(t)+' · '+n+' collab'+(n===1?"":"s")+(sp.n?' · '+money(sp.total)+' spent':"")+'</div></div>'
       +ic("chevR")+'</div>';
   }
@@ -1494,11 +1496,13 @@ function tripsView(){
   if(noDates.length){ inner+='<h3 class="cc-sub-h">No dates yet</h3>'; noDates.forEach(function(t){ inner+=row(t); }); }
   if(!upcoming.length && !noDates.length){ inner+=empty("layers","No upcoming trips. Tap above to plan your next one."); }
   if(past.length){
-    inner+='<button class="cc-ghost full" data-action="toggle-past-trips" style="margin-top:14px">'+(S.showPastTrips?'Hide past trips':'Show '+past.length+' past trip'+(past.length===1?"":"s"))+'</button>';
-    if(S.showPastTrips){
-      inner+='<h3 class="cc-sub-h">Past</h3>';
-      past.forEach(function(t){ inner+=row(t); });
-    }
+    inner+='<h3 class="cc-sub-h">Past — not closed out</h3>';
+    past.forEach(function(t){ inner+=row(t); });
+  }
+  if(closed.length){
+    inner+='<h3 class="cc-sub-h">Closed out</h3>';
+    inner+='<button class="cc-ghost full" data-action="toggle-past-trips">'+(S.showPastTrips?'Hide closed out trips':'Show '+closed.length+' closed out trip'+(closed.length===1?"":"s"))+'</button>';
+    if(S.showPastTrips){ closed.forEach(function(t){ inner+=row(t); }); }
   }
   return section("Trips","Trips live in both apps — attach expenses to them in Ledger, and tag collabs to them here.",inner);
 }
